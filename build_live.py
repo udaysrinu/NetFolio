@@ -36,6 +36,31 @@ def _daily_rows():
             for r in csv.DictReader(open(f))]
 
 
+
+def _basket_extras():
+    """Booked profit and dividends per basket and per stock, for the Dashboard's basket rows.
+    Realised comes from attribute_sells.py (FIFO, dated basket membership); dividends from _dividends.json
+    (dividends.py, bank credits), credited the same dated way. Missing either, that part is just empty."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = defaultdict(lambda: {'realised': 0.0, 'dividends': 0.0, 'syms': defaultdict(lambda: {'realised': 0.0, 'dividends': 0.0})})
+    r = subprocess.run([sys.executable, os.path.join(here, 'attribute_sells.py'), '--json'], cwd=here, capture_output=True, text=True)
+    line = next((l for l in r.stdout.splitlines() if l.startswith('JSON:')), None)
+    if line:
+        j = json.loads(line[5:])
+        for tag, v in j['buckets'].items():
+            out[tag]['realised'] = round(v, 2)
+            for sym, x in j.get('syms', {}).get(tag, {}).items():
+                out[tag]['syms'][sym]['realised'] = x
+    dv = os.path.join(here, '_dividends.json')
+    if os.path.exists(dv):
+        for d in json.load(open(dv))['dividends']:
+            for tag, x in d['baskets'].items():
+                out[tag]['dividends'] = round(out[tag]['dividends'] + x, 2)
+                out[tag]['syms'][d['s']]['dividends'] = round(out[tag]['syms'][d['s']]['dividends'] + x, 2)
+    return {t: {'realised': v['realised'], 'dividends': v['dividends'], 'syms': {s: dict(x) for s, x in v['syms'].items()}}
+            for t, v in out.items()}
+
 def main(snap_path):
     snap = json.load(open(P(snap_path) if not os.path.isabs(snap_path) else snap_path))
     asof, K = snap['asof'], snap['holdings']
@@ -104,6 +129,8 @@ def main(snap_path):
         '_trades': tr_rows,
         # Daily performance from _daily.py (value, time-weighted return, Nifty), when it has been run.
         '_daily': _daily_rows(),
+        # booked profit and dividends per basket and per stock (_basket_extras)
+        '_baskets': _basket_extras(),
         '_trades_note': f'{len(trades)} tradebook trades to {tb_last}, {len(adj) - len(trades)} synthetic '
                         f'corporate-action rows, and {len(fills)} map fills dated after {tb_last}.',
     }

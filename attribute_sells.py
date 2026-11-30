@@ -255,4 +255,5 @@ print(f"\nselfcheck ok: all {rup(tot)} of costed realised P&L is in exactly one 
 if '--json' in sys.argv:
     print('JSON:' + json.dumps({'total': sum(b['pnl'] for b in buckets.values()),
                                 'buckets': {k: b['pnl'] for k, b in buckets.items()},
+                                'syms': {k: {s: round(v, 2) for s, v in b['syms'].items()} for k, b in buckets.items()},
                                 'uncosted': sorted({u['s'] for u in uncosted})}))

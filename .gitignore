@@ -11,6 +11,7 @@
 !*.mjs
 !ui_check.js
 !_chrome.sh
+!sync.sh
 !_winid.swift
 !tests/
 !tests/*.py

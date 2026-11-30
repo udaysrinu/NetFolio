@@ -57,6 +57,7 @@ The daily refresh, in this order:
     python3 _daily.py [start]     daily value, P&L and time-weighted return vs Nifty -> _daily_perf.csv
     python3 build_live.py <snap>  reconcile the basket map, embed the daily curve -> live.json for the pages
     python3 test_money.py         the gate: every invariant on your data
+    ./sync.sh                     all of the above in order, stopping at the first failure (--install: weekdays 21:00)
     node _devserver.mjs           serve the pages on http://localhost:8899 with your data injected
 
 The first `contract_notes.py` run reads the whole mailbox; backfill long histories in windows with
@@ -69,6 +70,7 @@ Reports:
     python3 tradebook.py          every trade: count, date range, coverage gaps
     python3 attribute_sells.py    realised P&L per basket, dated by who held the stock on the sale day
     python3 realised.py           realised per symbol, with uncosted sells flagged
+    python3 dividends.py          dividends per stock and basket, matched from bank credits (StatementLens's store)
 
 Needs Python 3.10+ (`pip install -r requirements.txt`) and Node 18+ for the page checks.
 

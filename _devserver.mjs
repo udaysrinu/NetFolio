@@ -27,8 +27,11 @@ const js = v => JSON.stringify(v).replace(/</g, '\\u003c').replace(/>/g, '\\u003
 async function seed() {   // read per request, so a rebuilt map/live.json shows on reload
   const map = await readFile(join(HERE, '_smallcase_map.json'), 'utf8');
   const trades = await readFile(join(HERE, '_trades_seed.json'), 'utf8');
+  // dividends per basket (dividends.py, from bank credits), for the Tracker's Dividends column; absent = none
+  const divs = await readFile(join(HERE, '_dividends.json'), 'utf8').then(t => JSON.stringify(JSON.parse(t).by_basket || {})).catch(() => '{}');
   return `<script>try{localStorage.setItem('sc_basket_data',JSON.stringify({text:${js(map)},` +
-         `at:new Date().toISOString()}));localStorage.setItem('sc_trades_v2',${js(trades)});}` +
+         `at:new Date().toISOString()}));localStorage.setItem('sc_trades_v2',${js(trades)});` +
+         `localStorage.setItem('sc_dividends',${js(divs)});}` +
          `catch(e){console.error('seed failed',e)}</script>`;
 }
 

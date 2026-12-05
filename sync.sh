@@ -1,5 +1,6 @@
 #!/bin/bash
-# The daily run, unattended: contract notes -> prices -> daily curve -> live.json -> the test gate.
+# The daily run, unattended: contract notes -> prices -> dividends -> company facts -> daily curve -> rebalance watch
+# -> live.json -> the test gate.
 #
 #   ./sync.sh               run it now (what the scheduled job runs)
 #   ./sync.sh --install     schedule it: weekdays at 21:00, after the day's contract note has arrived
@@ -25,7 +26,7 @@ case "${1:-}" in
   --install)
     py="$(command -v "$PY")"; node="$(command -v node)"
     [ -n "$py" ] && [ -n "$node" ] || { echo "need python3 and node on PATH to install" >&2; exit 1; }
-    "$py" -c "import inboxkit, pikepdf, openpyxl" || { echo "$py lacks the requirements (pip install -r requirements.txt)" >&2; exit 1; }
+    "$py" -c "import inboxkit, pikepdf, openpyxl, yfinance" || { echo "$py lacks the requirements (pip install -r requirements.txt)" >&2; exit 1; }
     mkdir -p "$(dirname "$PLIST")"
     {
       echo '<?xml version="1.0" encoding="UTF-8"?>'
@@ -72,8 +73,19 @@ new="$(printf '%s\n' "$LAST" | sed -nE 's/^([0-9]+) new note\(s\).*/\1/p' | head
 step "prices" "$PY" -u _snapshot.py
 snap="$(ls -t _holdings_*.json 2>/dev/null | head -1)"
 [ -n "$snap" ] || { notify "prices failed" "No price snapshot was written."; exit 1; }
-step "dividends" "$PY" -u dividends.py          # bank credits from StatementLens, before build_live embeds them
+# dividends change only with new bank credits, new trades or a map edit: skip the step otherwise
+SLDB="${STATEMENTLENS_DB:-$HOME/.statementlens/store.db}"
+step "dividend notices" "$PY" -u dividend_mails.py   # registrars' payment emails (only new ones are read)
+if [ ! -f _dividends.json ] || [ "$SLDB" -nt _dividends.json ] || [ _contract_notes.json -nt _dividends.json ] || [ _smallcase_map.json -nt _dividends.json ] || [ _dividend_mails.json -nt _dividends.json ]; then
+  step "dividends" "$PY" -u dividends.py        # bank credits from StatementLens, before build_live embeds them
+else
+  echo "--- dividends (skipped: no new credits, trades or map changes)" >> "$LOG"
+fi
+step "company facts" "$PY" -u fundamentals.py  # sector, P/E, beta...; a week old before refetch; never fails
+step "US stocks" "$PY" -u us_stocks.py           # INDmoney's US account, from its order and deposit emails
+step "Mutual funds" "$PY" -u mutual_funds.py     # fund folios from the depository's monthly statement, NAV from AMFI
 step "daily curve" "$PY" -u _daily.py            # before build_live, which embeds its output
+step "rebalance watch" "$PY" -u rebalance_watch.py  # what not following each manager rebalance has cost; never fails
 step "build" "$PY" -u build_live.py "$snap"
 step "test gate" "$PY" -u test_money.py
 [ "${new:-0}" -gt 0 ] && notify "$new new contract note(s)" "Synced; every check passes."

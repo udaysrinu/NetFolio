@@ -1,0 +1,15 @@
+{
+  "_note": "Click budgets for the Dashboard's main tasks (test_flows.mjs asserts them). A task that needs more clicks than its budget fails the test: raise the budget in the same change and say why, or remove the step. Lower it when a change makes the task shorter.",
+  "fold": {
+    "desktop": { "width": 1440, "height": 900, "above": [".hl.nw", "#pg-home .hgrid table", ".mv2", ".needs"] },
+    "phone": { "width": 390, "height": 844, "above": [".hl.nw", "#pg-home .hgrid table tbody tr"] }
+  },
+  "flows": {
+    "open a basket's stocks": { "clicks": 1 },
+    "see US stocks": { "clicks": 1 },
+    "see dividends": { "clicks": 1 },
+    "see what one month booked": { "clicks": 2 },
+    "open a stock's card from Home": { "clicks": 1 },
+    "open a stock's card by search": { "clicks": 0, "fields": 1 }
+  }
+}

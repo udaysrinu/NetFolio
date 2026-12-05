@@ -88,6 +88,14 @@ def one(s):     # NSE and BSE merged per DAY: a counter can list on one exchange
     return {**bo[0], **ns[0]}, (ns[1] if len(ns[1]) >= len(bo[1]) else bo[1])
 with ThreadPoolExecutor(16) as ex:
     got = dict(zip(fetch, ex.map(one, fetch)))
+# More benchmarks for the Dashboard's chart. Fetched apart from `fetch` on purpose: a missing index only blanks its
+# own line, it never stops the run the way a missing stock price must.
+IDX = {'sensex': '^BSESN', 'n500': '^CRSLDX', 'mid150': 'NIFTYMIDCAP150.NS', 'sml250': 'NIFTYSMLCAP250.NS'}
+with ThreadPoolExecutor(4) as ex:
+    ix = dict(zip(IDX, ex.map(lambda t: (yahoo(t, s0 - dt.timedelta(days=10), END) or ({}, []))[0], IDX.values())))
+def on_or_before(c, d):
+    k = [x for x in c if x <= d]
+    return c[max(k)] if k else None
 missing = [s for s in fetch if (not got[s] or not got[s][0]) and s[:-3] not in NO_SERIES]
 # An aliased history must price the OLD symbol. Compare Yahoo's close with our own traded price on every
 # trade date. One renamed stock's older closes sat ~11% below what it actually traded at (a rights
@@ -148,6 +156,7 @@ pre = [d for d in got['^NSEI'][0] if d < days[0]][-1]
 V_prev = sum(q * close(s, pre) for s, q in qadj.items() if abs(q) > 1e-9)
 _sc = got['^CNXSC'][0]
 rows, twr, n0 = [], 1.0, got['^NSEI'][0][pre]
+ib = {n: on_or_before(c, pre) for n, c in ix.items()}           # each index's close on the base day
 s0c = _sc[max(k for k in _sc if k <= pre)] if any(k <= pre for k in _sc) else None
 pv = {}; by_sym = defaultdict(float)
 for d in days:
@@ -173,6 +182,8 @@ for d in days:
                  'twr_pct': round((twr - 1) * 100, 2),
                  'nifty_pct': round((got['^NSEI'][0][d] / n0 - 1) * 100, 2),
                  'smallcap_pct': round((sc / s0c - 1) * 100, 2) if sc and s0c else '',
+                 **{f'{n}_pct': round((on_or_before(ix[n], d) / ib[n] - 1) * 100, 2) if ib[n] and on_or_before(ix[n], d) else ''
+                    for n in IDX},
                  '_top': sorted(move.items(), key=lambda kv: -abs(kv[1]))[:3], '_V0': V_prev})
     V_prev = V
 

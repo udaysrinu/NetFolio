@@ -12,6 +12,7 @@
 !ui_check.js
 !_chrome.sh
 !sync.sh
+!ux-budgets.json
 !_winid.swift
 !tests/
 !tests/*.py

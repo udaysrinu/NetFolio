@@ -7,7 +7,7 @@
 // tiny script that seeds the map and tradebook into localStorage before the page reads them, so
 // nothing has to be uploaded. NEVER take public screenshots from here - use a clean server.
 import http from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,8 +35,14 @@ async function seed() {   // read per request, so a rebuilt map/live.json shows 
          `catch(e){console.error('seed failed',e)}</script>`;
 }
 
-let SEED = await seed();
-setInterval(async () => { try { SEED = await seed(); } catch {} }, 5000);
+// Rebuilt only when one of its files changed (checked on each page request: three stats, no reads), not every 5s.
+let SEED = await seed(), SEED_SIG = '';
+async function freshSeed() {
+  const sig = (await Promise.all(['_smallcase_map.json', '_trades_seed.json', '_dividends.json']
+    .map(f => stat(join(HERE, f)).then(s => s.mtimeMs + ':' + s.size).catch(() => '-')))).join('|');
+  if (sig !== SEED_SIG) { try { SEED = await seed(); SEED_SIG = sig; } catch {} }
+  return SEED;
+}
 
 // DNS rebinding guard. Binding to 127.0.0.1 is not enough: a hostile page can point its own domain at
 // 127.0.0.1, and the browser then treats this server as same-origin with that page and lets it read
@@ -66,10 +72,15 @@ http.createServer(async (req, res) => {
                    : join(ROOT, normalize(url.pathname === '/' ? '/index.html' : url.pathname));
   if (!isLive && !p.startsWith(ROOT)) { res.statusCode = 403; return res.end(); }   // path traversal
   try {
+    if (isLive) {                       // revalidated, not refetched: 304 until the sync rebuilds it
+      const st = await stat(p), tag = `"${st.mtimeMs}-${st.size}"`;
+      res.setHeader('ETag', tag); res.setHeader('Cache-Control', 'no-cache');
+      if (req.headers['if-none-match'] === tag) { res.statusCode = 304; return res.end(); }
+    }
     let body = await readFile(p);
-    if (extname(p) === '.html') body = String(body).replace(/<head[^>]*>/i, m => m + SEED);
+    if (extname(p) === '.html') { const sd = await freshSeed(); body = String(body).replace(/<head[^>]*>/i, m => m + sd); }
     res.setHeader('Content-Type', MIME[extname(p)] || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'no-store');
+    if (!isLive) res.setHeader('Cache-Control', 'no-store');
     res.end(body);
   } catch { res.statusCode = 404; res.end('not found'); }
 }).listen(PORT, '127.0.0.1', () => console.log(`http://localhost:${PORT}/baskets.html`));

@@ -32,7 +32,9 @@ def _daily_rows():
     f = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_daily_perf.csv')
     if not os.path.exists(f):
         return []
-    return [{'d': r['date'], 'v': float(r['value']), 'twr': float(r['twr_pct']), 'nifty': float(r['nifty_pct'])}
+    num = lambda x: float(x) if x not in (None, '') else None     # an index with no close that day stays a gap
+    return [{'d': r['date'], 'v': float(r['value']), 'twr': float(r['twr_pct']), 'nifty': float(r['nifty_pct']),
+             'sensex': num(r.get('sensex_pct')), 'n500': num(r.get('n500_pct')), 'mid150': num(r.get('mid150_pct')), 'sml250': num(r.get('sml250_pct'))}
             for r in csv.DictReader(open(f))]
 
 
@@ -58,8 +60,69 @@ def _basket_extras():
             for tag, x in d['baskets'].items():
                 out[tag]['dividends'] = round(out[tag]['dividends'] + x, 2)
                 out[tag]['syms'][d['s']]['dividends'] = round(out[tag]['syms'][d['s']]['dividends'] + x, 2)
-    return {t: {'realised': v['realised'], 'dividends': v['dividends'], 'syms': {s: dict(x) for s, x in v['syms'].items()}}
-            for t, v in out.items()}
+    res = {t: {'realised': v['realised'], 'dividends': v['dividends'], 'syms': {s: dict(x) for s, x in v['syms'].items()}}
+           for t, v in out.items()}
+    rw = os.path.join(here, '_rebalance_watch.json')           # rebalance_watch.py: cost of not following the manager
+    if os.path.exists(rw):
+        for tag, w in json.load(open(rw)).items():
+            res.setdefault(tag, {'realised': 0.0, 'dividends': 0.0, 'syms': {}})['watch'] = w
+    return res
+
+def _exit_prices(tr_rows, held, M):
+    """Today's price, and the splits and bonuses since, for every stock you no longer hold, for the Dashboard's
+    "If you had never sold". The page knows live prices only for what you hold, so without this every full exit
+    dropped out of that comparison. A split after you sold also changes the share count you would have today:
+    Yahoo reports bonuses as splits, so `splits` covers both. Renamed stocks use the map's price_aliases; a
+    stock with no series left (no_price_series) is skipped, never guessed."""
+    import urllib.request, datetime as dt
+    from concurrent.futures import ThreadPoolExecutor
+    alias, none = M.get('price_aliases', {}), set(M.get('no_price_series', []))
+    first = {}
+    for t in tr_rows:
+        first[t['sym']] = min(first.get(t['sym'], t['date']), t['date'])
+    gone = sorted(s for s in first if base(s) not in held and base(s) not in none)
+    ist = lambda x: dt.datetime.fromtimestamp(x + 19800, dt.timezone.utc).date().isoformat()
+
+    def one(s):
+        name = alias.get(base(s), base(s)); p1 = int(dt.datetime.fromisoformat(first[s]).timestamp())
+        for t in (f'{name}.NS', f'{name}.BO'):
+            try:
+                u = f'https://query1.finance.yahoo.com/v8/finance/chart/{t}?period1={p1}&period2={int(dt.datetime.now().timestamp())}&interval=1d&events=split'
+                r = json.load(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=15))['chart']['result'][0]
+                if r['meta'].get('currency') == 'INR' and r['meta'].get('regularMarketPrice'):
+                    sp = [{'d': ist(e['date']), 'r': e['numerator'] / e['denominator']} for e in (r.get('events', {}).get('splits') or {}).values()]
+                    return s, {'px': r['meta']['regularMarketPrice'], 'via': t, 'splits': sorted(sp, key=lambda x: x['d'])}
+            except Exception:
+                pass
+        return s, None
+    cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_exit_px.json')   # today's answers, reused all day
+    old = json.load(open(cache)) if os.path.exists(cache) else {}
+    if old.get('asof') == dt.date.today().isoformat() and set(gone) <= set(old['px']) | set(old.get('missing', [])):
+        return {s: old['px'][s] for s in gone if s in old['px']}
+    with ThreadPoolExecutor(12) as ex:
+        got = {s: v for s, v in ex.map(one, gone) if v}
+    json.dump({'asof': dt.date.today().isoformat(), 'px': got, 'missing': [s for s in gone if s not in got]}, open(cache, 'w'))
+    return got
+
+
+def _nps():
+    """The latest NPS position from StatementLens's store, or None. The statement is monthly, so this is a month-end value."""
+    import sqlite3
+    db = os.environ.get('STATEMENTLENS_DB') or os.path.expanduser('~/.statementlens/store.db')
+    if not os.path.exists(db):
+        return None
+    try:
+        with sqlite3.connect(f'file:{db}?mode=ro', uri=True) as c:
+            row = c.execute("select data from positions where kind='nps' order by as_of desc limit 1").fetchone()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    p = json.loads(row[0]); r = lambda paise: round(paise / 100, 2)
+    return {'label': p['label'], 'as_of': p['as_of'], 'value': r(p['value']), 'contributed': r(p['contributed']),
+            'withdrawn': r(p['withdrawn']), 'gain': r(p['gain']), 'xirr_pct': p.get('xirr_pct'),
+            'schemes': [{'scheme': s['scheme'], 'value': r(s['value']), 'units': s['units'], 'nav': s['nav']} for s in p.get('schemes', [])]}
+
 
 def main(snap_path):
     snap = json.load(open(P(snap_path) if not os.path.isabs(snap_path) else snap_path))
@@ -127,10 +190,26 @@ def main(snap_path):
         'totals': {'invested': round(iv, 2), 'market': round(mk, 2), 'unrealised': round(mk - iv, 2),
                    'day_pnl': round(sum(r['dpnl'] for r in rows), 2), 'holdings': len(rows)},
         '_trades': tr_rows,
+        # prices (and splits since) for stocks no longer held, for the Dashboard's never-sold comparison
+        '_exit_px': _exit_prices(tr_rows, {base(r['s']) for r in rows}, M),
         # Daily performance from _daily.py (value, time-weighted return, Nifty), when it has been run.
         '_daily': _daily_rows(),
         # booked profit and dividends per basket and per stock (_basket_extras)
         '_baskets': _basket_extras(),
+        # company facts per stock (fundamentals.py, Yahoo via yfinance) for the Dashboard's stock sheet
+        '_fund': json.load(open(P('_fundamentals.json'))) if os.path.exists(P('_fundamentals.json')) else {},
+        # every dividend (bank credit, with its company notice where one exists), notices the bank does not confirm,
+        # and unclaimed reminders, for the Dashboard's Dividends page (dividends.py)
+        '_divs': (lambda j: {k: j.get(k, []) for k in ('dividends', 'notices', 'unclaimed')})(json.load(open(P('_dividends.json'))))
+                 if os.path.exists(P('_dividends.json')) else None,
+        # US stocks held through INDmoney (us_stocks.py, from its confirmation emails), in dollars and rupees
+        '_us': {k: v for k, v in json.load(open(P('_us_stocks.json'))).items() if k != 'refused'}
+               if os.path.exists(P('_us_stocks.json')) else None,
+        # mutual fund folios (mutual_funds.py, from the depository's monthly statement), valued at AMFI's NAV
+        '_mf': {k: v for k, v in json.load(open(P('_mutual_funds.json'))).items() if k != 'seen'}
+               if os.path.exists(P('_mutual_funds.json')) else None,
+        # the pension account: the newest NPS statement StatementLens has read (its store, read-only), in rupees
+        '_nps': _nps(),
         '_trades_note': f'{len(trades)} tradebook trades to {tb_last}, {len(adj) - len(trades)} synthetic '
                         f'corporate-action rows, and {len(fills)} map fills dated after {tb_last}.',
     }

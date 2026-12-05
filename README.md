@@ -2,8 +2,8 @@
 
 What you own and owe, priced and reconciled, for Indian investors. It starts with stocks and smallcase
 baskets: every trade FIFO-matched the way Zerodha does it, cost basis that equals Kite's own average, and
-daily performance against Nifty since your first trade. Mutual funds, NPS, FDs, loans and bank balances
-come next, adding up to net worth.
+daily performance against Nifty since your first trade. Mutual funds, US stocks and the NPS pension account
+are counted too; FDs, loans and bank balances come next, adding up to net worth.
 
 Trades arrive by themselves: Netfolio reads your broker's contract notes from Gmail, proves each one
 was signed by the broker, and checks its sums before using it. No exports to download.
@@ -54,8 +54,10 @@ The daily refresh, in this order:
 
     python3 contract_notes.py     new contract notes from Gmail -> _contract_notes.json (--check: vs tradebooks)
     python3 _snapshot.py          last price + previous close for every holding -> _holdings_<date>.json
+    python3 us_stocks.py          US stocks from the broker's order and deposit emails, in dollars and rupees
+    python3 mutual_funds.py       mutual funds from the depository's monthly statement, valued at AMFI's daily NAV
     python3 _daily.py [start]     daily value, P&L and time-weighted return vs Nifty -> _daily_perf.csv
-    python3 build_live.py <snap>  reconcile the basket map, embed the daily curve -> live.json for the pages
+    python3 build_live.py <snap>  reconcile the basket map, embed the daily curve, funds, US stocks and NPS -> live.json for the pages
     python3 test_money.py         the gate: every invariant on your data
     ./sync.sh                     all of the above in order, stopping at the first failure (--install: weekdays 21:00)
     node _devserver.mjs           serve the pages on http://localhost:8899 with your data injected
@@ -64,6 +66,11 @@ The first `contract_notes.py` run reads the whole mailbox; backfill long histori
 `--since YYYY-MM-DD --until YYYY-MM-DD`. It needs your PAN in the keychain (it unlocks the PDFs):
 
     security add-generic-password -s netfolio -a pan -w
+
+Gmail access needs a Google OAuth client of type *Desktop app* (Google Cloud console, APIs & Services,
+Credentials, with the Gmail API enabled). Save its JSON as `~/.netfolio/gmail_client_secret.json`, or set
+`NETFOLIO_GOOGLE_CLIENT_ID` and `NETFOLIO_GOOGLE_CLIENT_SECRET`. The first run opens Google's sign-in for read-only
+Gmail access; the token stays in your keychain and nothing goes to the developer.
 
 Reports:
 

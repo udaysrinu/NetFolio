@@ -47,6 +47,16 @@ SENDER = SENDERS[0]
 QUERY = '(' + ' OR '.join(f'from:{s}' for s in SENDERS) + ') has:attachment filename:pdf'
 
 
+# The Google sign-in needs an OAuth *Desktop* client. No client ships in this repo: save yours as
+# ~/.netfolio/gmail_client_secret.json, or set NETFOLIO_GOOGLE_CLIENT_ID and NETFOLIO_GOOGLE_CLIENT_SECRET
+# (the file wins when both exist). Once signed in, the token in the keychain carries the client with it.
+_GID, _GSECRET = os.environ.get('NETFOLIO_GOOGLE_CLIENT_ID'), os.environ.get('NETFOLIO_GOOGLE_CLIENT_SECRET')
+GOOGLE_CLIENT = {'installed': {
+    'client_id': _GID, 'client_secret': _GSECRET,
+    'auth_uri': 'https://accounts.google.com/o/oauth2/auth', 'token_uri': 'https://oauth2.googleapis.com/token',
+    'redirect_uris': ['http://localhost']}} if _GID and _GSECRET else None
+
+
 class ContractNoteError(ValueError):
     pass
 
@@ -201,7 +211,8 @@ def fetch(since=None, until=None):
         from datetime import date, timedelta
         since = (date.fromisoformat(max(n['date'] for n in have.values())) - timedelta(days=45)).isoformat()
     q = QUERY + (f' after:{since.replace("-", "/")}' if since else '') + (f' before:{until.replace("-", "/")}' if until else '')
-    src = GmailDocuments(q, app='netfolio', store=SecretStore('statementlens'))
+    # one Google login for both apps: the token lives under StatementLens's keychain name either way
+    src = GmailDocuments(q, app='netfolio', store=SecretStore('statementlens'), client_config=GOOGLE_CLIENT)
     docs = src.fetch(skip_ids=set(have) | set(refused))
     new, bad = 0, []
     for d in docs:
@@ -216,8 +227,9 @@ def fetch(since=None, until=None):
             continue
         note.update(subject=d.subject, message_id=d.message_id)
         have[d.message_id] = note; new += 1
-    json.dump(have, open(STORE, 'w'), indent=1)
-    json.dump(refused, open(REFUSED, 'w'), indent=1)
+    if new or bad or not os.path.exists(STORE):     # rewrite only on change: later sync steps skip work by this file's age
+        json.dump(have, open(STORE, 'w'), indent=1)
+        json.dump(refused, open(REFUSED, 'w'), indent=1)
     days = sorted(n['date'] for n in have.values())
     print(f'{new} new note(s); {len(have)} stored, {days[0] if days else "-"} .. {days[-1] if days else "-"}'
           + (' (Gmail result truncated: raise the limit)' if src.truncated else ''))

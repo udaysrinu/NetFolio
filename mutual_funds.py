@@ -12,6 +12,9 @@ and kept in memory only.
 Units and the amount invested are as of the statement's month end. The NAV is refreshed from AMFI's public daily
 file (one download of every scheme's NAV, keyed by ISIN; nothing about you is sent), so the value is today's.
 
+The same statement lists every share held in every demat account, by ISIN (`equity`): the depository's own count,
+which a page can check its trade-derived holdings against (a split or bonus changes the count, not the cost).
+
 A fund held in a demat account instead (some apps buy funds that way) is on the demat pages: units and value, but
 no amount invested, so it is listed without a cost or a profit. Exchange-traded funds are left out: they are bought
 like shares and are already in the stock holdings. AMFI's scheme name says which is which.
@@ -30,7 +33,7 @@ num = lambda s: float(s.replace(',', ''))
 # ISIN, then (after a folio or adviser code that moves about between months) units, NAV, amount invested, value.
 # The layout changes from month to month, so only this run of four numbers is relied on, and the Grand Total checks it.
 # a demat holding: ISIN ... closing balance, three dashes (pledged, frozen...), free balance, price, value
-DEMAT = re.compile(r'\b(INF[0-9A-Z]{9})\b.*?\s[\d,]+\.\d{3}\s+--\s+--\s+--\s+([\d,]+\.\d{3})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d\d)\s*$')
+DEMAT = re.compile(r'\b(IN[EF][0-9A-Z]{9})\b.*?\s[\d,]+\.\d{3}\s+--\s+--\s+--\s+([\d,]+\.\d{3})\s+([\d,]+\.\d{4})\s+([\d,]+\.\d\d)\s*$')
 ROW = re.compile(r'\b(INF[0-9A-Z]{9})\b.*?\s([\d,]+\.?\d*)\s+([\d,]+\.\d+)\s+([\d,]+\.\d\d)\s+([\d,]+\.\d\d)(?=\s|$)')
 
 
@@ -61,12 +64,15 @@ def parse(text):
         raise ValueError('fund rows but no Grand Total to check them against')
     if g and (abs(sum(f['invested'] for f in funds) - num(g.group(1))) > 1 or abs(sum(f['value'] for f in funds) - num(g.group(2))) > 1):
         raise ValueError('fund rows do not add up to the statement\'s Grand Total')
-    demat = []
+    demat, equity = [], []                                 # INF... is a fund or ETF unit, INE... a share
     for line in text.splitlines():
         r = DEMAT.search(line)
         if r and abs(num(r.group(2)) * num(r.group(3)) - num(r.group(4))) < 1:
-            demat.append({'isin': r.group(1), 'units': num(r.group(2)), 'nav': num(r.group(3)), 'value': num(r.group(4))})
-    return {'as_of': f'{m.group(3)}-{m.group(2)}-{m.group(1)}', 'funds': funds, 'demat': demat}
+            if r.group(1).startswith('INF'):
+                demat.append({'isin': r.group(1), 'units': num(r.group(2)), 'nav': num(r.group(3)), 'value': num(r.group(4))})
+            else:
+                equity.append({'isin': r.group(1), 'qty': num(r.group(2)), 'price': num(r.group(3))})
+    return {'as_of': f'{m.group(3)}-{m.group(2)}-{m.group(1)}', 'funds': funds, 'demat': demat, 'equity': equity}
 
 
 def navs(isins):
@@ -149,7 +155,8 @@ if __name__ == '__main__':
     assert parse(T.replace('INF000A01011 123/0 100.5', 'INF000A01011 DIRECT 100.5').replace('2,010.00 510.00', '2,010.00 0 .65 0 510.00'))['funds'][0]['units'] == 100.5
     assert parse(T) == {'as_of': '2026-01-31', 'funds': [{'isin': 'INF000A01011', 'name': 'Acme Flexi Fund - Direct Plan',
         'amc': 'Acme Mutual Fund', 'folio': '123/0', 'units': 100.5, 'nav': 20.0, 'invested': 1500.0, 'value': 2010.0}],
-        'demat': [{'isin': 'INF000B01019', 'units': 10.0, 'nav': 20.0, 'value': 200.0}]}, parse(T)
+        'demat': [{'isin': 'INF000B01019', 'units': 10.0, 'nav': 20.0, 'value': 200.0}], 'equity': []}, parse(T)
+    assert parse(T + 'INE000A01018 12.000 -- -- -- 12.000 50.0000 600.00\n')['equity'] == [{'isin': 'INE000A01018', 'qty': 12.0, 'price': 50.0}]
     try: parse(T.replace('Grand Total 1,500.00', 'Grand Total 1,600.00')); raise SystemExit('a wrong total was accepted')
     except ValueError: pass
     main()

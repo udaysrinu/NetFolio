@@ -16,8 +16,12 @@ const ROOT = process.env.SHARECASE_REPO || join(HERE, '..', 'folio-terminal');
 // demo.py serves its made-up portfolio on another port: another port is another browser origin, so the
 // demo's seed can never overwrite the localStorage your real :8899 pages keep.
 const PORT = Number(process.env.NETFOLIO_PORT) || 8899;
-const handler = (await import(join(ROOT, 'api/price.js'))).default;   // the real /api/price
+// NETFOLIO_CLEAN=1: the public site as a visitor gets it. No live.json, nothing seeded into the pages.
+const CLEAN = process.env.NETFOLIO_CLEAN === '1';
+const API = {};                                   // the real /api functions, loaded on first use
+const api = async name => API[name] ??= (await import(join(ROOT, 'api', name + '.js'))).default;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+               '.py': 'text/x-python', '.whl': 'application/zip', '.pdf': 'application/pdf',
                '.png': 'image/png', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.csv': 'text/csv' };
 
 // JSON is not safe inside <script>: a "</script>" in any string (a crafted symbol or basket name, from a
@@ -60,14 +64,15 @@ http.createServer(async (req, res) => {
     return res.end(`<!doctype html><meta charset="utf-8"><title>phone ${w} · ${u}</title><body style="margin:0;background:#888;display:flex;justify-content:center;padding:16px">`
       + `<iframe id="f" src="${u}" width="${w}" height="${h}" style="border:0;background:#fff"></iframe></body>`);
   }
-  if (url.pathname === '/api/price') {
+  const fn = /^\/api\/([a-z]+)$/.exec(url.pathname);
+  if (fn) {
     req.query = Object.fromEntries(url.searchParams);
     res.status = c => (res.statusCode = c, res);
     res.json = o => (res.setHeader('Content-Type', 'application/json'), res.end(JSON.stringify(o)));
-    try { await handler(req, res); } catch (e) { res.statusCode = 500; res.end(String(e)); }
+    try { await (await api(fn[1]))(req, res); } catch (e) { res.statusCode = e.code === 'ERR_MODULE_NOT_FOUND' ? 404 : 500; res.end(String(e)); }
     return;
   }
-  const isLive = url.pathname === '/live.json';
+  const isLive = !CLEAN && url.pathname === '/live.json';
   const p = isLive ? join(HERE, 'live.json')
                    : join(ROOT, normalize(url.pathname === '/' ? '/index.html' : url.pathname));
   if (!isLive && !p.startsWith(ROOT)) { res.statusCode = 403; return res.end(); }   // path traversal
@@ -78,7 +83,7 @@ http.createServer(async (req, res) => {
       if (req.headers['if-none-match'] === tag) { res.statusCode = 304; return res.end(); }
     }
     let body = await readFile(p);
-    if (extname(p) === '.html') { const sd = await freshSeed(); body = String(body).replace(/<head[^>]*>/i, m => m + sd); }
+    if (extname(p) === '.html' && !CLEAN) { const sd = await freshSeed(); body = String(body).replace(/<head[^>]*>/i, m => m + sd); }
     res.setHeader('Content-Type', MIME[extname(p)] || 'application/octet-stream');
     if (!isLive) res.setHeader('Cache-Control', 'no-store');
     res.end(body);

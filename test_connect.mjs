@@ -122,6 +122,17 @@ sys.stdout.write(svc._http.credentials.token)`], { cwd: HERE, encoding: 'utf8' }
   }).listen(MAIL, '127.0.0.1');
 
   await withPage(async p => {
+    // the no-popup sign-in: Google sends the browser back with the token after the #, and a one-time state must match
+    await p.goto(BASE + '/connect.html', 2500);
+    await p.eval(`sessionStorage.setItem('sc_oauth_state','abc'); location.href='${BASE}/connect.html#access_token=from-google&state=WRONG&token_type=Bearer'; 'ok'`);
+    await p.sleep(400); await p.eval(`location.reload(); 'ok'`); await p.sleep(2500);
+    check('a token that did not start on this page is ignored', await p.eval(`TOKEN==='' && location.hash==='' && /ignored/.test(document.getElementById('gst').textContent)`),
+      await p.eval(`document.getElementById('gst').textContent`));
+    await p.eval(`sessionStorage.setItem('sc_oauth_state','abc'); location.href='${BASE}/connect.html#access_token=from-google&state=abc&token_type=Bearer'; 'ok'`);
+    await p.sleep(400); await p.eval(`location.reload(); 'ok'`); await p.sleep(2500);
+    check('back from Google with the right state: connected, and the token is off the address bar',
+      await p.eval(`TOKEN==='from-google' && location.hash==='' && sessionStorage.getItem('sc_oauth_state')===null && /Connected/.test(document.getElementById('gst').textContent)`));
+    await p.goto('about:blank', 300);
     await p.goto(BASE + '/connect.html', 3000);
     check('before sign-in, Read my mail is disabled', await p.eval(`document.getElementById('go').disabled && document.getElementById('have').hidden`));
     await p.eval(`window.__gmail='http://localhost:${MAIL}/'; connectWith('test-token'); 'ok'`);
